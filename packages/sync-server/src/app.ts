@@ -1,3 +1,8 @@
+// Initialize OpenTelemetry FIRST - before any other imports
+// eslint-disable-next-line import/order
+import { initOtel, logger, meter, shutdownOtel, tracer } from './otel.js';
+initOtel();
+
 import fs, { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,20 +11,16 @@ import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 
-// Initialize OpenTelemetry FIRST - before any other imports
-
 import { bootstrap } from './account-db.js';
 import * as accountApp from './app-account.js';
 import * as adminApp from './app-admin.js';
 import * as goCardlessApp from './app-gocardless/app-gocardless.js';
+import { config } from './load-config.js';
 import * as openidApp from './app-openid.js';
 import * as pluggai from './app-pluggyai/app-pluggyai.js';
 import * as secretApp from './app-secrets.js';
 import * as simpleFinApp from './app-simplefin/app-simplefin.js';
 import * as syncApp from './app-sync.js';
-import { config } from './load-config.js';
-import { initOtel, shutdownOtel, logger, tracer, meter } from './otel.js';
-initOtel();
 
 const app = express();
 
