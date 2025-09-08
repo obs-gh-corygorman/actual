@@ -3,6 +3,8 @@ import { Buffer } from 'node:buffer';
 import fs from 'node:fs/promises';
 
 import { SyncProtoBuf } from '@actual-app/crdt';
+import { SpanStatusCode } from '@opentelemetry/api';
+import { SeverityNumber } from '@opentelemetry/api-logs';
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -17,6 +19,7 @@ import {
   validateSyncedFile,
   validateUploadedFile,
 } from './app-sync/validation.js';
+import { logger, tracer } from './otel.js';
 import * as simpleSync from './sync-simple.js';
 import {
   errorMiddleware,
@@ -57,13 +60,28 @@ const verifyFileExists = (fileId, filesService, res, errorObject) => {
 };
 
 app.post('/sync', async (req, res): Promise<void> => {
+  const span = tracer.startSpan('sync_request');
+
   let requestPb;
   try {
     requestPb = SyncProtoBuf.SyncRequest.deserializeBinary(req.body);
   } catch (e) {
-    console.log('Error parsing sync request', e);
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: 'Error parsing sync request',
+    });
+    span.recordException(e as Error);
+
+    logger.emit({
+      severityNumber: SeverityNumber.ERROR,
+      severityText: 'ERROR',
+      body: 'Error parsing sync request',
+      attributes: { error: (e as Error).message },
+    });
+
     res.status(500);
     res.send({ status: 'error', reason: 'internal-error' });
+    span.end();
     return;
   }
 
@@ -73,12 +91,34 @@ app.post('/sync', async (req, res): Promise<void> => {
   const since = requestPb.getSince() || null;
   const messages = requestPb.getMessagesList();
 
+  // Add span attributes
+  span.setAttributes({
+    'sync.file_id': fileId || '',
+    'sync.group_id': groupId || '',
+    'sync.key_id': keyId || '',
+    'sync.since': since || '',
+    'sync.messages_count': messages.length,
+  });
+
   if (!since) {
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: 'since parameter required',
+    });
+
+    logger.emit({
+      severityNumber: SeverityNumber.WARN,
+      severityText: 'WARN',
+      body: 'Sync request missing required since parameter',
+      attributes: { file_id: fileId, group_id: groupId },
+    });
+
     res.status(422).send({
       details: 'since-required',
       reason: 'unprocessable-entity',
       status: 'error',
     });
+    span.end();
     return;
   }
 
@@ -92,17 +132,54 @@ app.post('/sync', async (req, res): Promise<void> => {
   );
 
   if (!currentFile) {
+    span.setStatus({ code: SpanStatusCode.ERROR, message: 'File not found' });
+    span.end();
     return;
   }
 
   const errorMessage = validateSyncedFile(groupId, keyId, currentFile);
   if (errorMessage) {
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: 'File validation failed',
+    });
+
+    logger.emit({
+      severityNumber: SeverityNumber.WARN,
+      severityText: 'WARN',
+      body: 'Sync file validation failed',
+      attributes: {
+        file_id: fileId,
+        group_id: groupId,
+        error: JSON.stringify(errorMessage),
+      },
+    });
+
     res.status(400);
     res.send(errorMessage);
+    span.end();
     return;
   }
 
   const { trie, newMessages } = simpleSync.sync(messages, since, groupId);
+
+  // Add success attributes
+  span.setAttributes({
+    'sync.new_messages_count': newMessages.length,
+    'sync.success': true,
+  });
+
+  logger.emit({
+    severityNumber: SeverityNumber.INFO,
+    severityText: 'INFO',
+    body: 'Sync request completed successfully',
+    attributes: {
+      file_id: fileId,
+      group_id: groupId,
+      messages_processed: messages.length,
+      new_messages: newMessages.length,
+    },
+  });
 
   // encode it back...
   const responsePb = new SyncProtoBuf.SyncResponse();
@@ -112,6 +189,9 @@ app.post('/sync', async (req, res): Promise<void> => {
   res.set('Content-Type', 'application/actual-sync');
   res.set('X-ACTUAL-SYNC-METHOD', 'simple');
   res.send(Buffer.from(responsePb.serializeBinary()));
+
+  span.setStatus({ code: SpanStatusCode.OK });
+  span.end();
 });
 
 app.post('/user-get-key', (req, res) => {
