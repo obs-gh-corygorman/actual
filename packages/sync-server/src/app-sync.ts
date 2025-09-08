@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { SyncProtoBuf } from '@actual-app/crdt';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
-import express from 'express';
+import express, { Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 
 import { getAccountDb } from './account-db.js';
@@ -40,11 +40,11 @@ export { app as handlers };
 
 const OK_RESPONSE = { status: 'ok' };
 
-function boolToInt(deleted) {
+function boolToInt(deleted: boolean): number {
   return deleted ? 1 : 0;
 }
 
-const verifyFileExists = (fileId, filesService, res, errorObject) => {
+const verifyFileExists = (fileId: string | null, filesService: FilesService, res: Response, errorObject: any): File | undefined => {
   try {
     return filesService.get(fileId);
   } catch (e) {
@@ -62,7 +62,7 @@ const verifyFileExists = (fileId, filesService, res, errorObject) => {
 app.post('/sync', async (req, res): Promise<void> => {
   const span = tracer.startSpan('sync_request');
 
-  let requestPb;
+  let requestPb: any;
   try {
     requestPb = SyncProtoBuf.SyncRequest.deserializeBinary(req.body);
   } catch (e) {
