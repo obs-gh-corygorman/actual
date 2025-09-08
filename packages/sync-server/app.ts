@@ -2,7 +2,8 @@ import { run as runMigrations } from './src/migrations.js';
 
 runMigrations()
   .then(() => {
-    //import the app here becasue initial migrations need to be run first - they are dependencies of the app.js
+    // Import the app here because initial migrations need to be run first - they are dependencies of the app.js
+    // OpenTelemetry is initialized within the app.js module
     import('./src/app.js').then(app => app.run()); // run the app
   })
   .catch(err => {

@@ -1,3 +1,8 @@
+// Initialize OpenTelemetry FIRST - before any other imports
+// eslint-disable-next-line import/order
+import { initOtel, logger, meter, shutdownOtel, tracer } from './otel.js';
+initOtel();
+
 import fs, { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,14 +15,88 @@ import { bootstrap } from './account-db.js';
 import * as accountApp from './app-account.js';
 import * as adminApp from './app-admin.js';
 import * as goCardlessApp from './app-gocardless/app-gocardless.js';
+import { config } from './load-config.js';
 import * as openidApp from './app-openid.js';
 import * as pluggai from './app-pluggyai/app-pluggyai.js';
 import * as secretApp from './app-secrets.js';
 import * as simpleFinApp from './app-simplefin/app-simplefin.js';
 import * as syncApp from './app-sync.js';
-import { config } from './load-config.js';
 
 const app = express();
+
+// Initialize metrics
+const requestCounter = meter.createCounter('http_requests_total', {
+  description: 'Total number of HTTP requests',
+});
+
+const requestDuration = meter.createHistogram('http_request_duration_ms', {
+  description: 'Duration of HTTP requests in milliseconds',
+});
+
+const activeConnections = meter.createUpDownCounter('http_active_connections', {
+  description: 'Number of active HTTP connections',
+});
+
+// Middleware to track metrics and add trace context to logs
+app.use((req, res, next) => {
+  const startTime = Date.now();
+
+  // Increment active connections
+  activeConnections.add(1);
+
+  // Add request attributes to current span
+  const span = tracer.startSpan(`${req.method} ${req.path}`);
+  span.setAttributes({
+    'http.method': req.method,
+    'http.url': req.url,
+    'http.route': req.path,
+    'user_agent.original': req.get('User-Agent') || '',
+  });
+
+  res.on('finish', () => {
+    const duration = Date.now() - startTime;
+
+    // Record metrics
+    requestCounter.add(1, {
+      method: req.method,
+      status_code: res.statusCode.toString(),
+      route: req.path,
+    });
+
+    requestDuration.record(duration, {
+      method: req.method,
+      status_code: res.statusCode.toString(),
+      route: req.path,
+    });
+
+    // Decrement active connections
+    activeConnections.add(-1);
+
+    // Update span with response info
+    span.setAttributes({
+      'http.status_code': res.statusCode,
+      'http.response.size': res.get('Content-Length') || 0,
+    });
+
+    // Log request completion
+    logger.emit({
+      severityNumber: res.statusCode >= 400 ? 9 : 8, // ERROR : INFO
+      severityText: res.statusCode >= 400 ? 'ERROR' : 'INFO',
+      body: `${req.method} ${req.path} - ${res.statusCode}`,
+      attributes: {
+        'http.method': req.method,
+        'http.url': req.url,
+        'http.status_code': res.statusCode,
+        'http.response_time_ms': duration,
+        'user_agent.original': req.get('User-Agent') || '',
+      },
+    });
+
+    span.end();
+  });
+
+  next();
+});
 
 process.on('unhandledRejection', reason => {
   console.log('Rejection:', reason);
@@ -203,4 +282,17 @@ export async function run() {
       sendServerStartedMessage();
     });
   }
+
+  // Graceful shutdown handling
+  process.on('SIGTERM', () => {
+    console.log('Received SIGTERM, shutting down gracefully');
+    shutdownOtel();
+    process.exit(0);
+  });
+
+  process.on('SIGINT', () => {
+    console.log('Received SIGINT, shutting down gracefully');
+    shutdownOtel();
+    process.exit(0);
+  });
 }

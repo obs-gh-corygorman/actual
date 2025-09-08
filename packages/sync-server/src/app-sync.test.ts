@@ -11,7 +11,7 @@ import { getPathForUserFile } from './util/paths.js';
 
 const ADMIN_ROLE = 'ADMIN';
 
-const createUser = (userId, userName, role, owner = 0, enabled = 1) => {
+const createUser = (userId: string, userName: string, role: string, owner = 0, enabled = 1): void => {
   getAccountDb().mutate(
     'INSERT INTO users (id, user_name, display_name, enabled, owner, role) VALUES (?, ?, ?, ?, ?, ?)',
     [userId, userName, `${userName} display`, enabled, owner, role],
@@ -847,14 +847,14 @@ describe('/sync', () => {
   });
 });
 
-function addMockFile(fileId, groupId, keyId, encryptMeta, syncVersion) {
+function addMockFile(fileId: string, groupId: string, keyId: string, encryptMeta: string, syncVersion: number): void {
   getAccountDb().mutate(
     'INSERT INTO files (id, group_id, encrypt_keyid, encrypt_meta, sync_version, owner) VALUES (?, ?, ?,?, ?, ?)',
     [fileId, groupId, keyId, encryptMeta, syncVersion, 'genericAdmin'],
   );
 }
 
-function createMinimalSyncRequest(fileId, groupId, keyId) {
+function createMinimalSyncRequest(fileId: string, groupId: string, keyId: string): any {
   const syncRequest = new SyncProtoBuf.SyncRequest();
   syncRequest.setFileid(fileId);
   syncRequest.setGroupid(groupId);
@@ -864,7 +864,7 @@ function createMinimalSyncRequest(fileId, groupId, keyId) {
   return syncRequest;
 }
 
-async function sendSyncRequest(syncRequest) {
+async function sendSyncRequest(syncRequest: any): Promise<any> {
   const serializedRequest = syncRequest.serializeBinary();
   // Convert Uint8Array to Buffer
   const bufferRequest = Buffer.from(serializedRequest);
